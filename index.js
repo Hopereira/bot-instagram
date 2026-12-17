@@ -4,6 +4,7 @@ const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '.env') });
 
 const geminiApiKey = process.env.GEMINI_API_KEY;
+const geminiApiKeyBackup = process.env.GEMINI_API_KEY_BACKUP;
 const igUserId = process.env.IG_USER_ID;
 const igAccessToken = process.env.IG_ACCESS_TOKEN;
 const publishToInstagram = process.env.PUBLISH_TO_INSTAGRAM === 'true';
@@ -12,27 +13,80 @@ const manualImageUrl = process.env.POST_IMAGE_URL;
 const manualTema = process.env.POST_TEMA;
 const manualMediaType = (process.env.POST_MEDIA_TYPE || 'FEED').toUpperCase();
 
-const POSTS_FILE = path.join(__dirname, 'posts.json');
-const STATE_FILE = path.join(__dirname, 'bot-state.json');
+const OFICINA_CONFIG_FILE = path.join(__dirname, 'config', 'oficina.json');
+const DATA_POSTS_FILE = path.join(__dirname, 'data', 'posts.json');
+const LEGACY_POSTS_FILE = path.join(__dirname, 'posts.json');
+const STATE_FILE = process.env.STATE_FILE
+  ? path.resolve(process.env.STATE_FILE)
+  : path.join(__dirname, 'bot-state.json');
+const GEMINI_MODEL = 'models/gemini-3.5-flash-lite';
 const FETCH_TIMEOUT_MS = 30000;
-
-const CONTEXTO_OFICINA = `
-Marca: Oficina Virtual de Dança by Hebert Pereira (em parceria com A2 Studio de Dança / Studio Leandro Marques).
-Tom de voz: acolhedor, informal, direto, cultural e próximo, sem formalidade excessiva.
-Foco: dança a dois, ritmos variados (dança de salão, danças latinas, danças brasileiras e turma da 3ª idade).
-Local: Rua do Imperador, 797, Sobrado — Centro, Petrópolis - RJ.
-Grade de aulas:
-- Terça e Quinta (Prof. Hebert Pereira): 17:00 (3ª Idade), 18:00 (Dança de Salão), 19:00 (Danças Latinas), 20:00 (Danças Brasileiras) — WhatsApp (24) 99828-5751.
-- Segunda e Quarta (Prof. Leandro Marques): Dança de Salão às 18h, 19h e 20h — WhatsApp (24) 98833-6602.
-Valores vigentes:
-- Pacote Mensal: 1x semanal R$ 110,00 | 2x semanal R$ 170,00 | 3x semanal R$ 240,00 | 4x semanal R$ 300,00.
-- Aulas Particulares: a partir de R$ 100,00 (pacotes a combinar).
-Chamada para ação principal: convidar a chamar no WhatsApp (24) 99828-5751.
-`.trim();
 
 function log(mensagem) {
   const agora = new Date().toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' });
   console.log(`[${agora}] ${mensagem}`);
+}
+
+function carregarConfigOficina() {
+  if (!fs.existsSync(OFICINA_CONFIG_FILE)) {
+    throw new Error(`Arquivo de configuração obrigatório não encontrado: ${OFICINA_CONFIG_FILE}`);
+  }
+
+  let dados;
+  try {
+    dados = JSON.parse(fs.readFileSync(OFICINA_CONFIG_FILE, 'utf8'));
+  } catch (err) {
+    throw new Error(`Falha ao interpretar JSON em ${OFICINA_CONFIG_FILE}: ${err.message}`);
+  }
+
+  const camposObrigatorios = ['marca', 'tom_de_voz', 'endereco', 'grade', 'valores', 'cta_principal'];
+  for (const campo of camposObrigatorios) {
+    if (!dados || !dados[campo]) {
+      throw new Error(`Campo obrigatório "${campo}" ausente em ${OFICINA_CONFIG_FILE}.`);
+    }
+  }
+
+  return dados;
+}
+
+function formatarContextoOficina(oficina) {
+  const linhasGrade = (Array.isArray(oficina.grade) ? oficina.grade : []).map((bloco) => {
+    const horarios = (Array.isArray(bloco.horarios) ? bloco.horarios : [])
+      .map((h) => `${h.hora} (${h.turma})`)
+      .join(', ');
+    return `- ${bloco.dias} (${bloco.professor}): ${horarios} — WhatsApp ${bloco.whatsapp}.`;
+  });
+
+  const pacotes = (Array.isArray(oficina.valores?.pacote_mensal) ? oficina.valores.pacote_mensal : [])
+    .map((p) => `${p.frequencia} ${p.valor}`)
+    .join(' | ');
+
+  return [
+    `Marca: ${oficina.marca}${oficina.parceria ? ` (em parceria com ${oficina.parceria})` : ''}.`,
+    `Tom de voz: ${oficina.tom_de_voz}.`,
+    oficina.foco ? `Foco: ${oficina.foco}.` : '',
+    `Local: ${oficina.endereco}.`,
+    'Grade de aulas:',
+    ...linhasGrade,
+    'Valores vigentes:',
+    pacotes ? `- Pacote Mensal: ${pacotes}.` : '',
+    oficina.valores?.aulas_particulares
+      ? `- Aulas Particulares: ${oficina.valores.aulas_particulares}.`
+      : '',
+    `Chamada para ação principal: ${oficina.cta_principal}.`
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+function limparMarkdown(texto) {
+  return texto
+    .replace(/\*\*(.*?)\*\*/gs, '$1')
+    .replace(/__(.*?)__/gs, '$1')
+    .replace(/(^|[\s(])\*([^*\n]+)\*(?=[\s).,!?]|$)/gm, '$1$2')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+    .trim();
 }
 
 function carregarEstado() {
@@ -46,15 +100,27 @@ function carregarEstado() {
 }
 
 function salvarEstado(estado) {
+  fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
   const tmpFile = `${STATE_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(estado, null, 2) + '\n', 'utf8');
   fs.renameSync(tmpFile, STATE_FILE);
+}
+
+function resolverArquivoFila() {
+  if (fs.existsSync(DATA_POSTS_FILE)) {
+    return DATA_POSTS_FILE;
+  }
+  if (fs.existsSync(LEGACY_POSTS_FILE)) {
+    return LEGACY_POSTS_FILE;
+  }
+  return null;
 }
 
 function selecionarProximoPost(estado) {
   if (manualImageUrl && !manualImageUrl.includes('link-publico-da-imagem')) {
     return {
       origem: 'manual',
+      arquivoFila: null,
       item: {
         id: null,
         media_type: manualMediaType,
@@ -66,11 +132,12 @@ function selecionarProximoPost(estado) {
     };
   }
 
-  if (!fs.existsSync(POSTS_FILE)) {
-    return { origem: 'fila', item: null };
+  const arquivoFila = resolverArquivoFila();
+  if (!arquivoFila) {
+    return { origem: 'fila', arquivoFila: null, item: null };
   }
 
-  const fila = JSON.parse(fs.readFileSync(POSTS_FILE, 'utf8'));
+  const fila = JSON.parse(fs.readFileSync(arquivoFila, 'utf8'));
   const idsPublicados = new Set(estado.publicados.map((p) => p.id));
 
   const proximo = fila.find(
@@ -84,28 +151,16 @@ function selecionarProximoPost(estado) {
       !post.image_url.includes('SUBSTITUA_')
   );
 
-  return { origem: 'fila', item: proximo || null };
+  return { origem: 'fila', arquivoFila, item: proximo || null };
 }
 
-async function gerarLegenda(tema) {
-  if (!geminiApiKey) {
-    throw new Error('Variável GEMINI_API_KEY não definida no .env.');
-  }
+function deveUsarBackupGemini(status) {
+  return status === 402 || status === 429 || (status >= 500 && status <= 599);
+}
 
-  const prompt = [
-    'Escreve uma legenda pronta para o Instagram em português (com emojis moderados e hashtags relevantes).',
-    'Usa estritamente as informações abaixo, sem inventar preços ou horários diferentes.',
-    'Não uses formatação Markdown (sem asteriscos como **negrito** ou *itálico*), porque o Instagram exibe esses símbolos literalmente.',
-    'Revisa a ortografia das hashtags (ex.: #TerceiraIdade, não #TerçaIdade).',
-    'Mantém o texto envolvente, claro e direto, terminando com convite para o WhatsApp (24) 99828-5751.',
-    '',
-    CONTEXTO_OFICINA,
-    '',
-    `Tema do post: ${tema}`
-  ].join('\n');
-
+async function chamarGemini(apiKey, prompt) {
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${encodeURIComponent(geminiApiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -117,16 +172,43 @@ async function gerarLegenda(tema) {
   );
 
   const data = await response.json();
+  return { response, data };
+}
+
+async function gerarLegenda(tema, contextoOficina) {
+  if (!geminiApiKey) {
+    throw new Error('Variável GEMINI_API_KEY não definida no .env.');
+  }
+
+  const prompt = [
+    'Escreve uma legenda pronta para o Instagram em português (com emojis moderados e hashtags relevantes).',
+    'Usa estritamente as informações abaixo, sem inventar preços ou horários diferentes.',
+    'Não uses formatação Markdown (sem asteriscos como **negrito** ou *itálico*), porque o Instagram exibe esses símbolos literalmente.',
+    'Revisa a ortografia das hashtags (ex.: #TerceiraIdade, não #TerçaIdade).',
+    'Mantém o texto envolvente, claro e direto, terminando com o CTA oficial.',
+    '',
+    contextoOficina,
+    '',
+    `Tema do post: ${tema}`
+  ].join('\n');
+
+  let { response, data } = await chamarGemini(geminiApiKey, prompt);
+
+  if (!response.ok && deveUsarBackupGemini(response.status) && geminiApiKeyBackup) {
+    log(`Gemini retornou HTTP ${response.status}; tentando GEMINI_API_KEY_BACKUP...`);
+    ({ response, data } = await chamarGemini(geminiApiKeyBackup, prompt));
+  }
+
   if (!response.ok) {
     throw new Error(`Falha na Gemini API (${response.status}): ${JSON.stringify(data)}`);
   }
 
-  const texto = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
-  if (!texto) {
+  const textoBruto = data.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+  if (!textoBruto) {
     throw new Error('A Gemini API não retornou texto na resposta.');
   }
 
-  return texto;
+  return limparMarkdown(textoBruto);
 }
 
 async function aguardarContainerPronto(containerId, maxTentativas = 10, intervaloMs = 3000) {
@@ -227,11 +309,15 @@ async function iniciar() {
   log('Iniciando bot-instagram...');
 
   try {
+    const oficina = carregarConfigOficina();
+    const contextoOficina = formatarContextoOficina(oficina);
     const estado = carregarEstado();
-    const { origem, item } = selecionarProximoPost(estado);
+    const { origem, arquivoFila, item } = selecionarProximoPost(estado);
 
     if (!item) {
-      log('Nenhum post ativo/pendente na fila (posts.json). Encerrando sem chamadas externas.');
+      log(
+        `Nenhum post ativo/pendente na fila (${arquivoFila ? path.relative(__dirname, arquivoFila) : 'sem arquivo de fila'}). Encerrando sem chamadas externas.`
+      );
       return;
     }
 
@@ -241,12 +327,12 @@ async function iniciar() {
 
     let legenda = '';
     if (mediaType === 'STORIES') {
-      log('Tipo STORIES: geração de legenda via Gemini ignorada.');
+      log('Tipo STORIES: geração de legenda via Gemini ignorada (Stories não exibe legenda via API).');
     } else if (item.legenda_fixa) {
-      legenda = item.legenda_fixa.trim();
+      legenda = limparMarkdown(item.legenda_fixa);
       log('Usando legenda_fixa definida no post.');
     } else {
-      legenda = await gerarLegenda(item.tema);
+      legenda = await gerarLegenda(item.tema, contextoOficina);
       console.log('\n--- Legenda gerada pelo Gemini ---\n');
       console.log(legenda);
       console.log('\n----------------------------------\n');

@@ -1,0 +1,16 @@
+services:
+  bot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      - STATE_FILE=/app/state/bot-state.json
+    restart: "no"
+    mem_limit: 320m
+    cpus: 0.5
+    volumes:
+      - ./state:/app/state
+      - ./data/posts.json:/app/data/posts.json:ro

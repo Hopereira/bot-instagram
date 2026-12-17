@@ -1,0 +1,16 @@
+.git
+.env
+.env.*
+*.log
+bot-state.json
+node_modules
+hostinger-pwa
+docs
+.agents
+.github
+assets
+vm
+README.md
+AGENTS.md
+setup-git.sh
+run-bot.sh

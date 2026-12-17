@@ -1,0 +1,11 @@
+{
+  "name": "Oficina Virtual de Dança — @hopdanca",
+  "short_name": "@hopdanca",
+  "description": "Publicador móvel da Oficina Virtual de Dança by Hebert Pereira",
+  "start_url": "./index.html",
+  "display": "standalone",
+  "background_color": "#111827",
+  "theme_color": "#b91c1c",
+  "lang": "pt-BR",
+  "orientation": "portrait"
+}

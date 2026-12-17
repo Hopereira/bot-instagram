@@ -1,0 +1,41 @@
+{
+  "marca": "Oficina Virtual de Dança by Hebert Pereira",
+  "parceria": "A2 Studio de Dança / Studio Leandro Marques",
+  "instagram": "@hopdanca",
+  "tom_de_voz": "acolhedor, informal, direto, cultural e próximo, sem formalidade excessiva",
+  "foco": "dança a dois, ritmos variados (dança de salão, danças latinas, danças brasileiras e turma da 3ª idade)",
+  "endereco": "Rua do Imperador, 797, Sobrado — Centro, Petrópolis - RJ",
+  "grade": [
+    {
+      "dias": "Terça e Quinta",
+      "professor": "Prof. Hebert Pereira",
+      "whatsapp": "(24) 99828-5751",
+      "horarios": [
+        { "hora": "17:00", "turma": "3ª Idade" },
+        { "hora": "18:00", "turma": "Dança de Salão" },
+        { "hora": "19:00", "turma": "Danças Latinas" },
+        { "hora": "20:00", "turma": "Danças Brasileiras" }
+      ]
+    },
+    {
+      "dias": "Segunda e Quarta",
+      "professor": "Prof. Leandro Marques",
+      "whatsapp": "(24) 98833-6602",
+      "horarios": [
+        { "hora": "18:00", "turma": "Dança de Salão" },
+        { "hora": "19:00", "turma": "Dança de Salão" },
+        { "hora": "20:00", "turma": "Dança de Salão" }
+      ]
+    }
+  ],
+  "valores": {
+    "pacote_mensal": [
+      { "frequencia": "1x semanal", "valor": "R$ 110,00" },
+      { "frequencia": "2x semanal", "valor": "R$ 170,00" },
+      { "frequencia": "3x semanal", "valor": "R$ 240,00" },
+      { "frequencia": "4x semanal", "valor": "R$ 300,00" }
+    ],
+    "aulas_particulares": "a partir de R$ 100,00 (pacotes a combinar)"
+  },
+  "cta_principal": "Chame no WhatsApp (24) 99828-5751"
+}
