@@ -5,6 +5,7 @@ node_modules/
 !config/.env.example
 *.log
 bot-state.json
+state/
 config.php
 hopdanca_config.php
 *.key

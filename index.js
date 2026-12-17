@@ -16,7 +16,9 @@ const manualMediaType = (process.env.POST_MEDIA_TYPE || 'FEED').toUpperCase();
 const OFICINA_CONFIG_FILE = path.join(__dirname, 'config', 'oficina.json');
 const DATA_POSTS_FILE = path.join(__dirname, 'data', 'posts.json');
 const LEGACY_POSTS_FILE = path.join(__dirname, 'posts.json');
-const STATE_FILE = path.join(__dirname, 'bot-state.json');
+const STATE_FILE = process.env.STATE_FILE
+  ? path.resolve(process.env.STATE_FILE)
+  : path.join(__dirname, 'bot-state.json');
 const GEMINI_MODEL = 'models/gemini-3.5-flash-lite';
 const FETCH_TIMEOUT_MS = 30000;
 
@@ -98,6 +100,7 @@ function carregarEstado() {
 }
 
 function salvarEstado(estado) {
+  fs.mkdirSync(path.dirname(STATE_FILE), { recursive: true });
   const tmpFile = `${STATE_FILE}.tmp`;
   fs.writeFileSync(tmpFile, JSON.stringify(estado, null, 2) + '\n', 'utf8');
   fs.renameSync(tmpFile, STATE_FILE);

@@ -13,7 +13,7 @@ Por padrão, os jobs de deploy ficam desligados até você habilitar as variáve
 ### Secrets (Hostinger)
 - `HOSTINGER_FTP_HOST`: host FTP/FTPS da Hostinger.
 - `HOSTINGER_FTP_USER`: usuário FTP.
-- `HOSTINGER_FTP_PASS`: senha FTP.
+- `HOSTINGER_FTP_PASS`: senha FTP (recomendado **não** conter vírgula `,`, pois o `lftp -u user,pass` usa vírgula como separador).
 - `HOSTINGER_REMOTE_DIR`: diretório remoto do subdomínio (ex.: `/public_html/hopdanca`).
 
 ### Secrets (insta-vm)
@@ -54,9 +54,9 @@ chmod 600 .env
 ```
 
 ### Docker na VM (opcional)
-Antes de rodar `docker compose run --rm bot` pela primeira vez, garanta que `bot-state.json` exista como arquivo no host:
+O `docker-compose.yml` monta `./state:/app/state` (com `STATE_FILE=/app/state/bot-state.json`) e `./data/posts.json:/app/data/posts.json:ro`:
 ```bash
-touch bot-state.json
+mkdir -p state
 docker compose build
 docker compose run --rm bot
 ```

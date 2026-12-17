@@ -46,6 +46,7 @@ function startSecureSession(): void
         || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
 
     ini_set('session.use_strict_mode', '1');
+    session_name('HOPDANCA_SESS');
     session_set_cookie_params([
         'lifetime' => 0,
         'path' => '/',
@@ -85,7 +86,7 @@ function requireVmToken(array $config): void
 
 function verifyPassword(string $input, string $configured): bool
 {
-    if ($configured === '') {
+    if ($configured === '' || str_starts_with($configured, 'TROQUE_POR_')) {
         return false;
     }
     if (str_starts_with($configured, '$2y$') || str_starts_with($configured, '$argon2')) {
@@ -212,7 +213,7 @@ function saveValidatedJpegUpload(array $file, string $tmpDir): array
 
     $finfo = new finfo(FILEINFO_MIME_TYPE);
     $mime = $finfo->file((string) $file['tmp_name']);
-    if ($mime !== 'image/jpeg') {
+    if ($mime !== 'image/jpeg' || @getimagesize((string) $file['tmp_name']) === false) {
         jsonResponse(400, ['error' => 'Apenas imagens JPEG válidas são permitidas.']);
     }
 
@@ -227,13 +228,15 @@ function saveValidatedJpegUpload(array $file, string $tmpDir): array
     if (!move_uploaded_file((string) $file['tmp_name'], $destPath)) {
         jsonResponse(500, ['error' => 'Falha ao salvar imagem temporária.']);
     }
+    @chmod($destPath, 0644);
 
     return [$filename, $destPath];
 }
 
 function callGemini(string $apiKey, string $model, string $prompt): array
 {
-    $url = 'https://generativelanguage.googleapis.com/v1beta/' . $model . ':generateContent?key=' . rawurlencode($apiKey);
+    $normalizedModel = str_starts_with($model, 'models/') ? $model : 'models/' . ltrim($model, '/');
+    $url = 'https://generativelanguage.googleapis.com/v1beta/' . $normalizedModel . ':generateContent?key=' . rawurlencode($apiKey);
     $payload = json_encode([
         'contents' => [['parts' => [['text' => $prompt]]]],
     ]);
@@ -273,7 +276,7 @@ function publishToMeta(array $config, string $imageUrl, string $caption, string 
 
     $containerId = (string) $container['id'];
     $ready = false;
-    for ($i = 0; $i < 10; $i++) {
+    for ($i = 0; $i < 15; $i++) {
         [$stCode, $stData] = httpRequestJson(
             "https://graph.facebook.com/{$graphVersion}/" . rawurlencode($containerId) . '?fields=status_code,status',
             'GET',
@@ -291,7 +294,7 @@ function publishToMeta(array $config, string $imageUrl, string $caption, string 
         if ($state === 'ERROR' || $state === 'EXPIRED') {
             throw new RuntimeException('Erro no processamento do contêiner Meta: ' . json_encode($stData));
         }
-        sleep(3);
+        sleep(2);
     }
 
     if (!$ready) {
@@ -325,11 +328,14 @@ $tmpDir = __DIR__ . '/tmp';
 
 if ($action === 'vm-upload' && $method === 'POST') {
     requireVmToken($config);
+    $baseUrl = rtrim((string) ($config['public_base_url'] ?? ''), '/');
+    if (!str_starts_with($baseUrl, 'https://')) {
+        jsonResponse(500, ['error' => 'public_base_url inválida: deve iniciar com https://.']);
+    }
     if (empty($_FILES['image'])) {
         jsonResponse(400, ['error' => 'Campo "image" obrigatório.']);
     }
     [$filename] = saveValidatedJpegUpload($_FILES['image'], $tmpDir);
-    $baseUrl = rtrim((string) ($config['public_base_url'] ?? ''), '/');
     jsonResponse(200, [
         'ok' => true,
         'filename' => $filename,
@@ -364,7 +370,8 @@ if ($action === 'login' && $method === 'POST') {
     $body = json_decode((string) file_get_contents('php://input'), true);
     $password = (string) ($body['password'] ?? '');
     if (!verifyPassword($password, (string) ($config['app_password'] ?? ''))) {
-        jsonResponse(401, ['error' => 'Senha incorreta.']);
+        sleep(1);
+        jsonResponse(401, ['error' => 'Senha incorreta ou configuração padrão não alterada.']);
     }
     session_regenerate_id(true);
     $_SESSION['authenticated'] = true;
@@ -419,7 +426,16 @@ if ($action === 'caption' && $method === 'POST') {
             [$status, $data] = callGemini($backupKey, $model, $prompt);
         }
         if ($status < 200 || $status >= 300) {
-            jsonResponse(502, ['error' => 'Falha ao gerar legenda no Gemini.', 'status' => $status]);
+            $errPayload = [
+                'error' => 'Falha ao gerar legenda no Gemini.',
+                'status' => $status,
+            ];
+            if (!empty($data['error']['status'])) {
+                $errPayload['error_status'] = (string) $data['error']['status'];
+            } elseif (!empty($data['error']['message'])) {
+                $errPayload['error_status'] = substr((string) $data['error']['message'], 0, 120);
+            }
+            jsonResponse(502, $errPayload);
         }
         $rawText = (string) ($data['candidates'][0]['content']['parts'][0]['text'] ?? '');
         if (trim($rawText) === '') {
@@ -432,7 +448,12 @@ if ($action === 'caption' && $method === 'POST') {
 }
 
 if ($action === 'publish' && $method === 'POST') {
+    @set_time_limit(90);
     requireAuthAndCsrf();
+    $baseUrl = rtrim((string) ($config['public_base_url'] ?? ''), '/');
+    if (!str_starts_with($baseUrl, 'https://')) {
+        jsonResponse(500, ['error' => 'public_base_url inválida: deve iniciar com https://.']);
+    }
     if (empty($_FILES['image'])) {
         jsonResponse(400, ['error' => 'Imagem JPEG obrigatória.']);
     }
@@ -447,7 +468,6 @@ if ($action === 'publish' && $method === 'POST') {
         : stripMarkdown((string) ($_POST['caption'] ?? ''));
 
     [$filename, $destPath] = saveValidatedJpegUpload($_FILES['image'], $tmpDir);
-    $baseUrl = rtrim((string) ($config['public_base_url'] ?? ''), '/');
     $publicUrl = $baseUrl . '/tmp/' . $filename;
 
     try {

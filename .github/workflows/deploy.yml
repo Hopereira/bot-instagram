@@ -7,6 +7,10 @@ on:
       - completed
   workflow_dispatch:
 
+concurrency:
+  group: deploy-production
+  cancel-in-progress: false
+
 permissions:
   contents: read
 
@@ -20,10 +24,10 @@ jobs:
          github.event.workflow_run.head_branch == 'main'))
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout main
+      - name: Checkout target ref
         uses: actions/checkout@v4
         with:
-          ref: main
+          ref: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || 'main' }}
 
       - name: Install lftp
         run: sudo apt-get update && sudo apt-get install -y lftp
@@ -48,7 +52,9 @@ jobs:
           mirror -R --delete --verbose \
             --exclude-glob config.php \
             --exclude-glob hopdanca_config.php \
-            --exclude-glob tmp/post-*.jpg \
+            --exclude-glob .well-known/ \
+            --exclude-glob .well-known/* \
+            --exclude "^tmp/post-.*\.jpg$" \
             --exclude-glob .git* \
             --exclude-glob .env* \
             /tmp/hostinger-stage "$REMOTE_DIR"
@@ -83,15 +89,20 @@ jobs:
           VM_USER: ${{ secrets.VM_USER }}
           VM_APP_DIR: ${{ secrets.VM_APP_DIR }}
           VM_USE_DOCKER: ${{ vars.VM_USE_DOCKER || 'false' }}
+          DEPLOY_SHA: ${{ github.event_name == 'workflow_run' && github.event.workflow_run.head_sha || '' }}
         run: |
           ssh -i ~/.ssh/id_deploy -p "$VM_PORT" -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" bash -s <<EOF
           set -euo pipefail
           cd "$VM_APP_DIR"
           git fetch origin main
-          git checkout main
-          git pull --ff-only origin main
+          if [[ -n "$DEPLOY_SHA" ]]; then
+            git checkout --detach "$DEPLOY_SHA"
+          else
+            git checkout main
+            git pull --ff-only origin main
+          fi
           if [[ "$VM_USE_DOCKER" == "true" ]]; then
-            docker compose build --pull=false
+            docker compose build
           else
             npm ci --omit=dev
           fi
