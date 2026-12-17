@@ -1,0 +1,100 @@
+name: Deploy
+
+on:
+  workflow_run:
+    workflows: ["CI"]
+    types:
+      - completed
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  deploy-hostinger:
+    if: >-
+      vars.ENABLE_HOSTINGER_DEPLOY == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Install lftp
+        run: sudo apt-get update && sudo apt-get install -y lftp
+
+      - name: Prepare staging directory
+        run: |
+          mkdir -p /tmp/hostinger-stage
+          cp -R hostinger-pwa/. /tmp/hostinger-stage/
+          cp config/oficina.json /tmp/hostinger-stage/oficina.json
+
+      - name: Sync to Hostinger via FTPS
+        env:
+          FTP_HOST: ${{ secrets.HOSTINGER_FTP_HOST }}
+          FTP_USER: ${{ secrets.HOSTINGER_FTP_USER }}
+          FTP_PASS: ${{ secrets.HOSTINGER_FTP_PASS }}
+          REMOTE_DIR: ${{ secrets.HOSTINGER_REMOTE_DIR }}
+        run: |
+          lftp -u "$FTP_USER","$FTP_PASS" "$FTP_HOST" <<EOF
+          set ftp:ssl-force true
+          set ftp:ssl-protect-data true
+          set ssl:verify-certificate yes
+          mirror -R --delete --verbose \
+            --exclude-glob config.php \
+            --exclude-glob hopdanca_config.php \
+            --exclude-glob tmp/post-*.jpg \
+            --exclude-glob .git* \
+            --exclude-glob .env* \
+            /tmp/hostinger-stage "$REMOTE_DIR"
+          bye
+          EOF
+
+  deploy-vm:
+    if: >-
+      vars.ENABLE_VM_DEPLOY == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+        (github.event.workflow_run.conclusion == 'success' &&
+         github.event.workflow_run.event == 'push' &&
+         github.event.workflow_run.head_branch == 'main'))
+    runs-on: ubuntu-latest
+    steps:
+      - name: Setup SSH
+        env:
+          VM_SSH_KEY: ${{ secrets.VM_SSH_KEY }}
+          VM_KNOWN_HOSTS: ${{ secrets.VM_KNOWN_HOSTS }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$VM_SSH_KEY" > ~/.ssh/id_deploy
+          chmod 600 ~/.ssh/id_deploy
+          printf '%s\n' "$VM_KNOWN_HOSTS" > ~/.ssh/known_hosts
+          chmod 644 ~/.ssh/known_hosts
+
+      - name: Deploy on insta-vm
+        env:
+          VM_HOST: ${{ secrets.VM_HOST }}
+          VM_PORT: ${{ vars.VM_PORT || '22' }}
+          VM_USER: ${{ secrets.VM_USER }}
+          VM_APP_DIR: ${{ secrets.VM_APP_DIR }}
+          VM_USE_DOCKER: ${{ vars.VM_USE_DOCKER || 'false' }}
+        run: |
+          ssh -i ~/.ssh/id_deploy -p "$VM_PORT" -o StrictHostKeyChecking=yes "$VM_USER@$VM_HOST" bash -s <<EOF
+          set -euo pipefail
+          cd "$VM_APP_DIR"
+          git fetch origin main
+          git checkout main
+          git pull --ff-only origin main
+          if [[ "$VM_USE_DOCKER" == "true" ]]; then
+            docker compose build --pull=false
+          else
+            npm ci --omit=dev
+          fi
+          node --check index.js
+          bash -n vm/run-bot.sh
+          EOF

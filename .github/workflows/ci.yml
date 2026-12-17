@@ -1,0 +1,97 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+
+      - name: Install Node dependencies
+        run: npm ci
+
+      - name: Syntax check Node.js
+        run: node --check index.js
+
+      - name: Validate JSON files
+        run: |
+          node -e '
+            const fs = require("fs");
+            const files = [
+              "config/oficina.json",
+              "data/posts.json",
+              "hostinger-pwa/manifest.json",
+              "package.json"
+            ];
+            for (const f of files) {
+              JSON.parse(fs.readFileSync(f, "utf8"));
+              console.log("JSON OK:", f);
+            }
+          '
+
+      - name: Syntax check shell scripts
+        run: bash -n setup-git.sh run-bot.sh vm/run-bot.sh vm/auto-sync.sh
+
+      - name: Setup PHP 8.2
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.2"
+
+      - name: Lint PHP files
+        run: |
+          php -l hostinger-pwa/api.php
+          php -l hostinger-pwa/config.example.php
+
+      - name: Safe dry-run (no external calls)
+        env:
+          PUBLISH_TO_INSTAGRAM: "false"
+        run: node index.js
+
+      - name: Scan tracked files for secrets
+        run: |
+          set -e
+          TRACKED=$(git ls-files)
+          if echo "$TRACKED" | grep -E '(^|/)\.env($|\.)' | grep -vE '(\.env\.example)$'; then
+            echo "ERROR: .env file tracked in Git!"
+            exit 1
+          fi
+          if echo "$TRACKED" | grep -E '(^|/)(config\.php|hopdanca_config\.php)$'; then
+            echo "ERROR: PHP config file tracked in Git!"
+            exit 1
+          fi
+          if echo "$TRACKED" | grep -E '\.(key|pem)$'; then
+            echo "ERROR: Private key file tracked in Git!"
+            exit 1
+          fi
+          if git grep -nE '(AIza[0-9A-Za-z_-]{30,}|EAA[0-9A-Za-z]{40,}|-----BEGIN (RSA |EC |OPENSSH )?PRIVATE KEY-----)' -- . ':!docs/**' ':!.github/**'; then
+            echo "ERROR: Potential secret token or key detected in tracked files!"
+            exit 1
+          fi
+          echo "Secret scan passed."
+
+  docker-check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker image
+        run: docker build -t bot-instagram:ci .
+
+      - name: Validate docker-compose.yml
+        run: docker compose config >/dev/null

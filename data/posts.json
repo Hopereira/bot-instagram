@@ -1,0 +1,23 @@
+[
+  {
+    "id": "piloto-danca-leveza-01",
+    "ativo": false,
+    "media_type": "FEED",
+    "tema": "Aprenda a dançar a dois com leveza, aulas presenciais ou online com o Prof. Hebert Pereira",
+    "image_url": "https://raw.githubusercontent.com/Hopereira/bot-instagram/main/assets/pilotp1-1.jpeg"
+  },
+  {
+    "id": "grade-aulas-01",
+    "ativo": false,
+    "media_type": "FEED",
+    "tema": "Grade completa de aulas de terça e quinta com o Prof. Hebert Pereira e segunda e quarta com o Prof. Leandro Marques",
+    "image_url": "https://raw.githubusercontent.com/Hopereira/bot-instagram/main/assets/SUBSTITUA_GRADE_1x1.jpg"
+  },
+  {
+    "id": "valores-pacotes-01",
+    "ativo": false,
+    "media_type": "FEED",
+    "tema": "Valores atualizados dos pacotes mensais (1x a 4x por semana) e aulas particulares a partir de R$ 100",
+    "image_url": "https://raw.githubusercontent.com/Hopereira/bot-instagram/main/assets/SUBSTITUA_VALORES_1x1.jpg"
+  }
+]

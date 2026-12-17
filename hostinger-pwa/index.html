@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#b91c1c">
+  <title>@hopdanca — Publicador</title>
+  <link rel="manifest" href="./manifest.json">
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #0f172a;
+      --card: #1e293b;
+      --accent: #dc2626;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --border: #334155;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: system-ui, -apple-system, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      justify-content: center;
+      padding: 12px;
+    }
+    main {
+      width: 100%;
+      max-width: 430px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .card {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    h1 { font-size: 1.1rem; margin: 0; }
+    .muted { color: var(--muted); font-size: 0.85rem; margin: 0; }
+    .warn {
+      background: #451a03;
+      border: 1px solid #d97706;
+      color: #fde68a;
+      padding: 8px 10px;
+      border-radius: 8px;
+      font-size: 0.85rem;
+    }
+    label { font-size: 0.85rem; color: var(--muted); display: flex; flex-direction: column; gap: 4px; }
+    input, select, textarea, button {
+      font: inherit;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      padding: 10px;
+      background: #0f172a;
+      color: var(--text);
+    }
+    button {
+      background: var(--accent);
+      border: none;
+      font-weight: 600;
+      cursor: pointer;
+    }
+    button.secondary { background: #334155; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; }
+    .row > * { flex: 1; }
+    canvas {
+      width: 100%;
+      height: auto;
+      background: #020617;
+      border-radius: 8px;
+      border: 1px solid var(--border);
+      touch-action: none;
+      cursor: grab;
+    }
+    .hidden { display: none !important; }
+    #statusBox { font-size: 0.88rem; min-height: 1.2em; }
+  </style>
+</head>
+<body>
+  <main>
+    <div class="card">
+      <h1>@hopdanca — Oficina Virtual de Dança</h1>
+      <p class="muted">Publicador móvel (Feed 4:5 / 1:1 e Stories 9:16)</p>
+    </div>
+
+    <section id="loginCard" class="card hidden">
+      <label>Senha de acesso
+        <input id="passwordInput" type="password" autocomplete="current-password" placeholder="Digite a senha">
+      </label>
+      <button id="loginBtn" type="button">Entrar</button>
+    </section>
+
+    <section id="appCard" class="card hidden">
+      <div class="row">
+        <label>Formato
+          <select id="ratioSelect">
+            <option value="4:5">Feed 4:5 (1080×1350)</option>
+            <option value="1:1">Feed 1:1 (1080×1080)</option>
+            <option value="9:16">Stories 9:16 (1080×1920)</option>
+          </select>
+        </label>
+        <label>Tipo na Meta
+          <select id="mediaTypeSelect">
+            <option value="FEED">FEED</option>
+            <option value="STORIES">STORIES</option>
+          </select>
+        </label>
+      </div>
+
+      <div id="storiesWarn" class="warn hidden">
+        Aviso: no formato STORIES, a Meta Graph API não exibe legenda. O campo de legenda será ignorado na publicação.
+      </div>
+
+      <label>Foto (câmera ou galeria)
+        <input id="fileInput" type="file" accept="image/*" capture="environment">
+      </label>
+
+      <canvas id="previewCanvas" width="1080" height="1350"></canvas>
+
+      <label>Zoom (<span id="zoomLabel">1.00</span>x)
+        <input id="zoomRange" type="range" min="0.5" max="3" step="0.02" value="1">
+      </label>
+
+      <div id="captionSection">
+        <label>Tema para gerar legenda (Gemini)
+          <input id="temaInput" type="text" placeholder="Ex.: Aula de dança de salão terça às 18h">
+        </label>
+        <button id="genCaptionBtn" class="secondary" type="button">Gerar legenda</button>
+        <label>Legenda (edite antes de publicar, sem Markdown)
+          <textarea id="captionInput" rows="5" placeholder="Sua legenda aparecerá aqui..."></textarea>
+        </label>
+      </div>
+
+      <div class="row">
+        <button id="publishBtn" type="button">Publicar no Instagram</button>
+        <button id="logoutBtn" class="secondary" type="button">Sair</button>
+      </div>
+    </section>
+
+    <div id="statusBox" class="muted"></div>
+  </main>
+
+  <script>
+    const RATIOS = {
+      '4:5': { w: 1080, h: 1350, defaultMedia: 'FEED' },
+      '1:1': { w: 1080, h: 1080, defaultMedia: 'FEED' },
+      '9:16': { w: 1080, h: 1920, defaultMedia: 'STORIES' }
+    };
+
+    let csrfToken = '';
+    let loadedImg = null;
+    let offsetX = 0;
+    let offsetY = 0;
+    let zoom = 1;
+    let dragging = false;
+    let lastX = 0;
+    let lastY = 0;
+
+    const loginCard = document.getElementById('loginCard');
+    const appCard = document.getElementById('appCard');
+    const statusBox = document.getElementById('statusBox');
+    const canvas = document.getElementById('previewCanvas');
+    const ctx = canvas.getContext('2d');
+    const ratioSelect = document.getElementById('ratioSelect');
+    const mediaTypeSelect = document.getElementById('mediaTypeSelect');
+    const storiesWarn = document.getElementById('storiesWarn');
+    const captionSection = document.getElementById('captionSection');
+    const zoomRange = document.getElementById('zoomRange');
+    const zoomLabel = document.getElementById('zoomLabel');
+
+    function setStatus(msg) { statusBox.textContent = msg; }
+
+    function updateMediaUi() {
+      const isStories = mediaTypeSelect.value === 'STORIES';
+      storiesWarn.classList.toggle('hidden', !isStories);
+      captionSection.classList.toggle('hidden', isStories);
+    }
+
+    function drawCanvas() {
+      const { w, h } = RATIOS[ratioSelect.value];
+      if (canvas.width !== w || canvas.height !== h) {
+        canvas.width = w;
+        canvas.height = h;
+      }
+      ctx.fillStyle = '#020617';
+      ctx.fillRect(0, 0, w, h);
+      if (!loadedImg) return;
+
+      const baseScale = Math.max(w / loadedImg.width, h / loadedImg.height);
+      const scale = baseScale * zoom;
+      const drawW = loadedImg.width * scale;
+      const drawH = loadedImg.height * scale;
+      const x = (w - drawW) / 2 + offsetX;
+      const y = (h - drawH) / 2 + offsetY;
+      ctx.drawImage(loadedImg, x, y, drawW, drawH);
+    }
+
+    async function checkSession() {
+      const res = await fetch('./api.php?action=session');
+      const data = await res.json();
+      csrfToken = data.csrf_token || '';
+      loginCard.classList.toggle('hidden', Boolean(data.authenticated));
+      appCard.classList.toggle('hidden', !data.authenticated);
+    }
+
+    document.getElementById('loginBtn').addEventListener('click', async () => {
+      const password = document.getElementById('passwordInput').value;
+      setStatus('Autenticando...');
+      const res = await fetch('./api.php?action=login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ password })
+      });
+      const data = await res.json();
+      if (!res.ok) { setStatus(data.error || 'Falha no login.'); return; }
+      csrfToken = data.csrf_token || '';
+      document.getElementById('passwordInput').value = '';
+      setStatus('Sessão iniciada.');
+      await checkSession();
+    });
+
+    document.getElementById('logoutBtn').addEventListener('click', async () => {
+      await fetch('./api.php?action=logout', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': csrfToken }
+      });
+      setStatus('Sessão encerrada.');
+      await checkSession();
+    });
+
+    ratioSelect.addEventListener('change', () => {
+      mediaTypeSelect.value = RATIOS[ratioSelect.value].defaultMedia;
+      updateMediaUi();
+      drawCanvas();
+    });
+
+    mediaTypeSelect.addEventListener('change', updateMediaUi);
+
+    zoomRange.addEventListener('input', () => {
+      zoom = parseFloat(zoomRange.value);
+      zoomLabel.textContent = zoom.toFixed(2);
+      drawCanvas();
+    });
+
+    document.getElementById('fileInput').addEventListener('change', (e) => {
+      const file = e.target.files?.[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        const img = new Image();
+        img.onload = () => {
+          loadedImg = img;
+          offsetX = 0;
+          offsetY = 0;
+          zoom = 1;
+          zoomRange.value = '1';
+          zoomLabel.textContent = '1.00';
+          drawCanvas();
+        };
+        img.src = reader.result;
+      };
+      reader.readAsDataURL(file);
+    });
+
+    canvas.addEventListener('pointerdown', (e) => {
+      dragging = true;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      canvas.setPointerCapture(e.pointerId);
+    });
+    canvas.addEventListener('pointermove', (e) => {
+      if (!dragging) return;
+      const rect = canvas.getBoundingClientRect();
+      const factor = canvas.width / rect.width;
+      offsetX += (e.clientX - lastX) * factor;
+      offsetY += (e.clientY - lastY) * factor;
+      lastX = e.clientX;
+      lastY = e.clientY;
+      drawCanvas();
+    });
+    canvas.addEventListener('pointerup', () => { dragging = false; });
+    canvas.addEventListener('pointercancel', () => { dragging = false; });
+
+    document.getElementById('genCaptionBtn').addEventListener('click', async () => {
+      const tema = document.getElementById('temaInput').value.trim();
+      if (!tema) { setStatus('Informe um tema antes de gerar a legenda.'); return; }
+      setStatus('Gerando legenda...');
+      const res = await fetch('./api.php?action=caption', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+        body: JSON.stringify({ tema })
+      });
+      const data = await res.json();
+      if (!res.ok) { setStatus(data.error || 'Erro ao gerar legenda.'); return; }
+      document.getElementById('captionInput').value = data.caption || '';
+      setStatus('Legenda gerada.');
+    });
+
+    document.getElementById('publishBtn').addEventListener('click', async () => {
+      if (!loadedImg) { setStatus('Selecione uma imagem primeiro.'); return; }
+      const mediaType = mediaTypeSelect.value;
+      if (!confirm(`Confirmar publicação em @hopdanca (${mediaType})?`)) return;
+
+      setStatus('Exportando JPEG e enviando...');
+      const blob = await new Promise((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.90));
+      const form = new FormData();
+      form.append('image', blob, 'post.jpg');
+      form.append('media_type', mediaType);
+      form.append('caption', document.getElementById('captionInput').value);
+
+      const res = await fetch('./api.php?action=publish', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': csrfToken },
+        body: form
+      });
+      const data = await res.json();
+      if (!res.ok) { setStatus(data.error || 'Falha ao publicar.'); return; }
+      setStatus(`Publicado! Media ID: ${data.result?.media_id || 'ok'}`);
+    });
+
+    updateMediaUi();
+    drawCanvas();
+    checkSession();
+  </script>
+</body>
+</html>

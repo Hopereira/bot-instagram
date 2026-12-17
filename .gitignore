@@ -1,4 +1,13 @@
 node_modules/
 .env
+.env.*
+!.env.example
+!config/.env.example
 *.log
 bot-state.json
+config.php
+hopdanca_config.php
+*.key
+*.pem
+hostinger-pwa/tmp/post-*.jpg
+.DS_Store
